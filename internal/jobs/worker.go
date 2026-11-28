@@ -185,6 +185,12 @@ func (r *reaper) reap(ctx context.Context) {
 // wake rouses every idle worker goroutine in this process.
 var wake bell
 
+// Wake rouses idle workers in this process. Enqueue and Retry already call
+// it; code that changes the jobs table by hand, such as the e2e control
+// routes pulling a run_at forward, must call it too or a sleeping worker
+// will not notice until the job's old run_at.
+func Wake() { wake.ring() }
+
 // bell is a broadcast signal: ring closes the channel every waiter holds.
 type bell struct {
 	mu sync.Mutex

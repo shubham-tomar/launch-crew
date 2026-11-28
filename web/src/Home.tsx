@@ -250,8 +250,14 @@ function useFold() {
     window.addEventListener('scroll', queue, { passive: true })
     window.addEventListener('resize', remeasure)
     document.fonts?.ready.then(remeasure) // web fonts can shift the layout after first paint
+    // Anything that resizes a part after the first measure (a late font, the demo
+    // video settling in WebKit) moves every crease below it. Rotation is a transform,
+    // so the fold itself never triggers this.
+    const resized = typeof ResizeObserver === 'function' ? new ResizeObserver(remeasure) : null
+    for (const el of Array.from(root.children)) resized?.observe(el)
     return () => {
       live = false
+      resized?.disconnect()
       document.removeEventListener('click', jump)
       cancelAnimationFrame(frame)
       window.removeEventListener('scroll', queue)

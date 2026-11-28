@@ -32,6 +32,7 @@ import (
 	"github.com/shubham-tomar/launchcrew/internal/config"
 	"github.com/shubham-tomar/launchcrew/internal/github"
 	"github.com/shubham-tomar/launchcrew/internal/httpserver"
+	"github.com/shubham-tomar/launchcrew/internal/jobs"
 	"github.com/shubham-tomar/launchcrew/internal/testfakes/anthropicfake"
 	"github.com/shubham-tomar/launchcrew/internal/testfakes/bufferfake"
 	"github.com/shubham-tomar/launchcrew/internal/testfakes/githubfake"
@@ -393,6 +394,7 @@ func (m *e2eMode) routes(pool *pgxpool.Pool) http.Handler {
 		var b struct{ LaunchID uuid.UUID }
 		_ = json.NewDecoder(req.Body).Decode(&b)
 		exec(w, req, `UPDATE jobs SET run_at = now() WHERE kind = 'close_window' AND launch_id = $1 AND NOT dead`, b.LaunchID)
+		jobs.Wake() // the worker sleeps until the old run_at otherwise
 	})
 	r.Post("/dead-letter", func(w http.ResponseWriter, req *http.Request) {
 		var b struct{ LaunchID uuid.UUID }
