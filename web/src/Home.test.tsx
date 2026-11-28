@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, vi } from 'vitest'
 import { MemoryRouter } from 'react-router'
 import App from './App'
@@ -70,13 +70,15 @@ test('the logo goes to the homepage from the captain pages too', () => {
   expect(within(nav).getAllByRole('link')[0]).toHaveAttribute('href', '/')
 })
 
-test('home plays the demo video from the redirect, without preloading it', () => {
+test('home shows the demo poster, and loads the video only on play', async () => {
   renderHome()
   expect(screen.getByRole('heading', { level: 2, name: 'See a launch in two minutes' })).toBeInTheDocument()
+  expect(document.querySelector('#demo video')).toBeNull()
+  const play = screen.getByRole('button', { name: 'Play the two-minute demo video' })
+  expect(play.querySelector('img')).toHaveAttribute('src', '/demo-poster.jpg')
+  fireEvent.click(play)
   const video = document.querySelector('#demo video')
-  expect(video).not.toBeNull()
   expect(video).toHaveAttribute('src', '/demo.mp4')
-  expect(video).toHaveAttribute('poster', '/demo-poster.jpg')
-  expect(video).toHaveAttribute('preload', 'none')
   expect(video).toHaveAttribute('controls')
+  expect(video).toHaveProperty('autoplay', true)
 })

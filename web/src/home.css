@@ -398,6 +398,51 @@
   background-color: var(--color-card-ink);
 }
 
+.home-video-poster {
+  position: relative;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.home-video-poster img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.home-video-poster:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.home-video-play {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: 50%;
+  display: grid;
+  place-items: center;
+  inline-size: 64px;
+  block-size: 64px;
+  border-radius: var(--rounded-full);
+  background-color: var(--color-primary);
+  translate: -50% -50%;
+  transition: background-color 80ms ease-out;
+}
+
+.home-video-play svg {
+  inline-size: 28px;
+  block-size: 28px;
+  margin-inline-start: 3px; /* optical centre of the triangle */
+  fill: var(--color-on-primary);
+}
+
+.home-video-poster:hover .home-video-play {
+  background-color: var(--color-primary-hover);
+}
+
 .home-roster {
   display: grid;
   gap: var(--space-md);

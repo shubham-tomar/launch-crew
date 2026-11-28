@@ -250,14 +250,8 @@ function useFold() {
     window.addEventListener('scroll', queue, { passive: true })
     window.addEventListener('resize', remeasure)
     document.fonts?.ready.then(remeasure) // web fonts can shift the layout after first paint
-    // Anything that resizes a part after the first measure (a late font, the demo
-    // video settling in WebKit) moves every crease below it. Rotation is a transform,
-    // so the fold itself never triggers this.
-    const resized = typeof ResizeObserver === 'function' ? new ResizeObserver(remeasure) : null
-    for (const el of Array.from(root.children)) resized?.observe(el)
     return () => {
       live = false
-      resized?.disconnect()
       document.removeEventListener('click', jump)
       cancelAnimationFrame(frame)
       window.removeEventListener('scroll', queue)
@@ -274,6 +268,28 @@ function useFold() {
     }
   }, [])
   return ticket
+}
+
+// The launch video starts as its poster and a play button; the <video> element
+// only exists once someone presses play. Safari fetches media despite
+// preload="none", and in WebKit an idle <video> drags animation frames down far
+// enough to stall the fold. /demo.mp4 redirects to the file in R2, so the bucket
+// URL lives in server config.
+function DemoVideo() {
+  const [playing, setPlaying] = useState(false)
+  if (playing) {
+    return <video className="home-video" src="/demo.mp4" poster="/demo-poster.jpg" controls autoPlay playsInline width={1920} height={1080} />
+  }
+  return (
+    <button type="button" className="home-video home-video-poster" onClick={() => setPlaying(true)} aria-label="Play the two-minute demo video">
+      <img src="/demo-poster.jpg" alt="" width={1280} height={720} />
+      <span className="home-video-play" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <path d="M8 5.5v13l11-6.5z" />
+        </svg>
+      </span>
+    </button>
+  )
 }
 
 // Public root: what this is, how it works, and the way in.
@@ -347,10 +363,7 @@ export default function Home() {
         <Section id="demo">
           <h2 className="home-h2">See a launch in two minutes</h2>
           <figure className="home-fig home-demo">
-            {/* /demo.mp4 redirects to the file in R2, so the bucket URL lives in server config. */}
-            <video className="home-video" src="/demo.mp4" poster="/demo-poster.jpg" controls preload="none" playsInline width={1920} height={1080}>
-              <a href="/demo.mp4">Watch the demo video</a>
-            </video>
+            <DemoVideo />
             <figcaption>A repo, a release, and the launch that comes out of it.</figcaption>
           </figure>
         </Section>
