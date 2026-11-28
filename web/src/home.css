@@ -778,6 +778,13 @@
   opacity: var(--glass, 1);
 }
 
+/* Until it lies flat, a part folding over sits on top of the part above it,
+   nearly clear, and would swallow clicks meant for that part (the demo video's
+   play button). It takes clicks again once it is in. */
+.home-fold > .home-fold-over:not(.is-in) {
+  pointer-events: none;
+}
+
 .home-fold > .home-fold-over::before {
   content: "";
   position: absolute;
