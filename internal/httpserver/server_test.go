@@ -144,10 +144,25 @@ func TestHardeningHeadersOnEveryResponse(t *testing.T) {
 	}
 }
 
-func TestHealthzReportsReadiness(t *testing.T) {
+// /healthz is what Fly probes every 15 s, so it must never touch the
+// database: a ping that often would keep Neon from scaling to zero.
+func TestHealthzNeverProbesDatabase(t *testing.T) {
+	called := false
+	h := httpserver.New(httpserver.Deps{Ready: func(context.Context) error { called = true; return errors.New("no db") }})
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest("GET", "/healthz", nil))
+	if rr.Code != 200 || rr.Body.String() != "ok" {
+		t.Fatalf("got %d %q", rr.Code, rr.Body)
+	}
+	if called {
+		t.Fatal("/healthz called Ready")
+	}
+}
+
+func TestReadyzReportsReadiness(t *testing.T) {
 	get := func(h http.Handler) *httptest.ResponseRecorder {
 		rr := httptest.NewRecorder()
-		h.ServeHTTP(rr, httptest.NewRequest("GET", "/healthz", nil))
+		h.ServeHTTP(rr, httptest.NewRequest("GET", "/readyz", nil))
 		return rr
 	}
 	ok := httpserver.New(httpserver.Deps{Ready: func(context.Context) error { return nil }})
@@ -192,6 +207,9 @@ func TestOtherHostsRedirectToBaseURL(t *testing.T) {
 	}
 	if rr := do("GET", "10.0.0.1:8080", "/healthz"); rr.Code != http.StatusOK {
 		t.Fatalf("health on machine address: %d", rr.Code)
+	}
+	if rr := do("GET", "10.0.0.1:8080", "/readyz"); rr.Code != http.StatusOK {
+		t.Fatalf("readiness on machine address: %d", rr.Code)
 	}
 	if rr := do("POST", "launchcrew.fly.dev", "/webhooks/github"); rr.Code != http.StatusAccepted {
 		t.Fatalf("webhook on old host: %d", rr.Code)

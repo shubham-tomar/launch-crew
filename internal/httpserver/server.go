@@ -33,8 +33,9 @@ type Deps struct {
 	Settings http.Handler
 	// E2E serves the test control routes at /e2e; set only when LAUNCHCREW_E2E=1.
 	E2E http.Handler
-	// Ready, when set, is probed by /healthz (the database ping); an error
-	// answers 503 so Fly stops routing to a machine that cannot reach it.
+	// Ready, when set, is probed by /readyz (the database ping); an error
+	// answers 503. /healthz never calls it: Fly probes /healthz every 15 s,
+	// and a database ping that often would keep Neon from scaling to zero.
 	Ready func(context.Context) error
 	// DemoVideo, when set, is where /demo.mp4 redirects: the home page's
 	// launch video, served from R2 rather than embedded in the binary.
@@ -45,7 +46,7 @@ type Deps struct {
 	BaseURL string
 }
 
-// readyTimeout bounds the /healthz probe; Fly's check times out at 3 s.
+// readyTimeout bounds the /readyz probe.
 const readyTimeout = time.Second
 
 // New returns the application handler.
@@ -55,7 +56,14 @@ func New(deps Deps) http.Handler {
 	if c, err := url.Parse(deps.BaseURL); err == nil && c.Host != "" {
 		r.Use(canonical(c))
 	}
+	// /healthz is liveness only: the process is up and serving.
 	r.Get("/healthz", func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("ok"))
+	})
+	// /readyz also pings the database, for a human or an uptime monitor;
+	// each call wakes a scaled-to-zero database.
+	r.Get("/readyz", func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		if deps.Ready != nil {
 			ctx, cancel := context.WithTimeout(req.Context(), readyTimeout)
@@ -170,13 +178,14 @@ func spaHandler() http.Handler {
 }
 
 // canonical redirects requests on another host to base, keeping the path and
-// query. /healthz answers on any host (Fly probes the machine directly) and
+// query. /healthz and /readyz answer on any host (Fly probes the machine
+// directly) and
 // webhooks too (GitHub does not follow redirects on a POST). GET and HEAD get
 // a 301; anything else a 308, which keeps the method and body.
 func canonical(base *url.URL) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.EqualFold(r.Host, base.Host) || r.URL.Path == "/healthz" || strings.HasPrefix(r.URL.Path, "/webhooks/") {
+			if strings.EqualFold(r.Host, base.Host) || r.URL.Path == "/healthz" || r.URL.Path == "/readyz" || strings.HasPrefix(r.URL.Path, "/webhooks/") {
 				next.ServeHTTP(w, r)
 				return
 			}

@@ -58,3 +58,15 @@ WHERE kind = sqlc.arg(kind) AND dead = false AND payload->>'MemberID' = sqlc.arg
 SELECT count(*) FROM jobs
 WHERE kind = sqlc.arg(kind) AND dead = false AND payload->>'MemberID' = sqlc.arg(member_id)::text
   AND payload->>'Force' = 'true';
+
+-- name: NextJobIn :one
+-- Seconds, by the database clock, until the worker next has something to do:
+-- the earliest unlocked run_at, or the moment a held lock turns stale and
+-- the reaper can free it. pending is false when the queue is empty.
+SELECT count(*) > 0 AS pending,
+    COALESCE(EXTRACT(EPOCH FROM min(
+        CASE WHEN locked_at IS NULL THEN run_at
+             ELSE locked_at + sqlc.arg('stale_after')::interval END
+    ) - now()), 0)::float8 AS seconds
+FROM jobs
+WHERE dead = false;

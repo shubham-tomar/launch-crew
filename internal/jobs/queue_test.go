@@ -350,11 +350,11 @@ func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 func staleJob(t *testing.T, pool *pgxpool.Pool, kind jobs.Kind) int64 {
 	t.Helper()
 	ctx := context.Background()
-	id, err := jobs.Enqueue(ctx, sqlc.New(pool), kind, nil, time.Time{}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE jobs SET locked_at = now() - interval '20 minutes', locked_by = 'crashed' WHERE id = $1`, id); err != nil {
+	// One statement, not Enqueue then UPDATE: Enqueue wakes running workers,
+	// which could claim the row before it is marked locked.
+	var id int64
+	if err := pool.QueryRow(ctx, `INSERT INTO jobs (kind, payload, locked_at, locked_by)
+		VALUES ($1, 'null', now() - interval '20 minutes', 'crashed') RETURNING id`, string(kind)).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -372,8 +372,8 @@ func waitFor(t *testing.T, what string, d time.Duration, ok func() bool) {
 }
 
 // Reaping stale locks is one UPDATE the ready index cannot serve, so it runs
-// once at start and then on its own ticker, never on every idle poll.
-func TestReapRunsOnTickerNotOnIdlePolls(t *testing.T) {
+// once at start and then at most every ReapEvery, never on every idle poll.
+func TestReapRunsWhenDueNotOnIdlePolls(t *testing.T) {
 	pool := testPool(t)
 	kind := kindFor(t, pool)
 	handlers := map[jobs.Kind]jobs.Handler{kind: func(context.Context, jobs.Job) error { return nil }}
@@ -404,5 +404,5 @@ func TestReapRunsOnTickerNotOnIdlePolls(t *testing.T) {
 	w.ReapEvery = 100 * time.Millisecond
 	stop = run(w)
 	defer stop()
-	waitFor(t, "ticker reap", 3*time.Second, func() bool { return jobCount(t, pool, second) == 0 })
+	waitFor(t, "due reap", 3*time.Second, func() bool { return jobCount(t, pool, second) == 0 })
 }

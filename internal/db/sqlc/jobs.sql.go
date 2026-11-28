@@ -224,6 +224,31 @@ func (q *Queries) ListDeadLetters(ctx context.Context, launchID uuid.NullUUID) (
 	return items, nil
 }
 
+const nextJobIn = `-- name: NextJobIn :one
+SELECT count(*) > 0 AS pending,
+    COALESCE(EXTRACT(EPOCH FROM min(
+        CASE WHEN locked_at IS NULL THEN run_at
+             ELSE locked_at + $1::interval END
+    ) - now()), 0)::float8 AS seconds
+FROM jobs
+WHERE dead = false
+`
+
+type NextJobInRow struct {
+	Pending bool    `json:"pending"`
+	Seconds float64 `json:"seconds"`
+}
+
+// Seconds, by the database clock, until the worker next has something to do:
+// the earliest unlocked run_at, or the moment a held lock turns stale and
+// the reaper can free it. pending is false when the queue is empty.
+func (q *Queries) NextJobIn(ctx context.Context, staleAfter pgtype.Interval) (NextJobInRow, error) {
+	row := q.db.QueryRow(ctx, nextJobIn, staleAfter)
+	var i NextJobInRow
+	err := row.Scan(&i.Pending, &i.Seconds)
+	return i, err
+}
+
 const reapStaleLocks = `-- name: ReapStaleLocks :execrows
 UPDATE jobs SET locked_at = NULL, locked_by = NULL
 WHERE locked_at IS NOT NULL AND locked_at < now() - $1::interval AND dead = false

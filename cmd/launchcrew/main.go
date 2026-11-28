@@ -142,7 +142,7 @@ func main() {
 	if err := ensureReencrypt(ctx, q, keyring); err != nil {
 		log.Printf("reencrypt: %v", err)
 	}
-	go sweepHourly(ctx, crewDeps)
+	go sweepPeriodically(ctx, crewDeps)
 	workerDone := make(chan struct{})
 	go func() {
 		defer close(workerDone)
@@ -243,9 +243,14 @@ func ensureReencrypt(ctx context.Context, q *sqlc.Queries, kr *crypto.Keyring) e
 	return err
 }
 
-// sweepHourly keeps one SweepOpened job queued each hour.
-func sweepHourly(ctx context.Context, d crew.Deps) {
-	t := time.NewTicker(time.Hour)
+// sweepEvery is how often a SweepOpened job is queued. Each one wakes a
+// scaled-to-zero database, so it runs twice a day; the sweep only removes
+// opened rows untouched for 24 hours, which a 12-hour lag does not change.
+const sweepEvery = 12 * time.Hour
+
+// sweepPeriodically keeps one SweepOpened job queued every sweepEvery.
+func sweepPeriodically(ctx context.Context, d crew.Deps) {
+	t := time.NewTicker(sweepEvery)
 	defer t.Stop()
 	for {
 		if err := crew.EnsureSweep(ctx, d); err != nil && ctx.Err() == nil {

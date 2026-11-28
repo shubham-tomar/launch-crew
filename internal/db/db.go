@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"embed"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -17,9 +18,18 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
+// maxConnIdle closes pooled connections well inside Neon's five-minute
+// scale-to-zero window, so an idle connection cannot hold the compute awake.
+const maxConnIdle = time.Minute
+
 // Open connects a pool and verifies it with a ping.
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
-	pool, err := pgxpool.New(ctx, url)
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("parse database url: %w", err)
+	}
+	cfg.MaxConnIdleTime = maxConnIdle
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open pool: %w", err)
 	}

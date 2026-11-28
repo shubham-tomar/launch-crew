@@ -63,6 +63,9 @@ func Enqueue(ctx context.Context, q *sqlc.Queries, kind Kind, payload any, runAt
 	if err != nil {
 		return 0, err
 	}
+	// Inside a transaction this rings before the commit; Worker.Linger
+	// keeps the woken worker looking until the row is visible.
+	wake.ring()
 	return row.ID, nil
 }
 
@@ -85,7 +88,11 @@ func DeadLetters(ctx context.Context, q *sqlc.Queries, launchID *uuid.UUID) ([]J
 
 // Retry revives a dead job with a fresh attempt count.
 func Retry(ctx context.Context, q *sqlc.Queries, id int64) error {
-	return q.RetryJob(ctx, id)
+	if err := q.RetryJob(ctx, id); err != nil {
+		return err
+	}
+	wake.ring()
+	return nil
 }
 
 // claim takes the next runnable job, or reports false when there is none.

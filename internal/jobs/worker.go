@@ -16,32 +16,47 @@ import (
 )
 
 const (
-	jobTimeout   = 10 * time.Minute
-	maxErrorLen  = 2000
-	backoffBase  = 10 * time.Second
-	defaultPoll  = time.Second
-	defaultReap  = time.Minute
-	defaultConcs = 2
-	settleTries  = 3
-	settleGap    = 100 * time.Millisecond
-	staleAfter   = jobTimeout + 2*time.Minute
-	maxAttempts  = 5 // matches FailJob's dead-letter threshold
+	jobTimeout    = 10 * time.Minute
+	maxErrorLen   = 2000
+	backoffBase   = 10 * time.Second
+	defaultPoll   = time.Second
+	defaultReap   = time.Minute
+	defaultLinger = 30 * time.Second
+	defaultConcs  = 2
+	settleTries   = 3
+	settleGap     = 100 * time.Millisecond
+	staleAfter    = jobTimeout + 2*time.Minute
+	maxAttempts   = 5 // matches FailJob's dead-letter threshold
+	// maxIdle caps one idle sleep. It is a safety net, not a schedule: the
+	// worker wakes for the next run_at and for every Enqueue in the process.
+	maxIdle = 12 * time.Hour
+	// maxErrWait caps the backoff while the database keeps failing.
+	maxErrWait = time.Minute
 )
 
-// Worker polls the queue and dispatches jobs to Handlers.
+// Worker runs jobs from the queue without polling the database while idle,
+// so a database that scales to zero can stay asleep. Each goroutine claims
+// until the queue is drained, keeps checking every Poll for Linger after
+// its last job or wake-up, then sleeps until the next job's run_at. Enqueue
+// and Retry in the same process wake it at once.
 type Worker struct {
 	Pool        *pgxpool.Pool
 	Handlers    map[Kind]Handler
 	ID          string
 	Concurrency int
-	Poll        time.Duration
-	// ReapEvery is how often stale locks are reaped; a minute when zero.
+	// Poll is the gap between claims while lingering; a second when zero.
+	Poll time.Duration
+	// Linger is how long the worker keeps polling after its last job or
+	// wake-up, 30 s when zero. It covers jobs enqueued inside a transaction:
+	// their wake-up rings before the commit makes the row visible.
+	Linger time.Duration
+	// ReapEvery is the least time between stale-lock reaps; a minute when zero.
 	ReapEvery time.Duration
 }
 
 // Run processes jobs until ctx is cancelled, then waits for in-flight jobs.
-// One goroutine reaps stale locks at start and every ReapEvery; the polling
-// goroutines never do, since that UPDATE scans past the ready index.
+// Stale locks are reaped once at start, then at most every ReapEvery and only
+// while the worker is already awake; never on an idle poll that is not due.
 func (w *Worker) Run(ctx context.Context) error {
 	n := w.Concurrency
 	if n <= 0 {
@@ -51,55 +66,151 @@ func (w *Worker) Run(ctx context.Context) error {
 	if poll <= 0 {
 		poll = defaultPoll
 	}
+	linger := w.Linger
+	if linger <= 0 {
+		linger = defaultLinger
+	}
 	reapEvery := w.ReapEvery
 	if reapEvery <= 0 {
 		reapEvery = defaultReap
 	}
 	q := sqlc.New(w.Pool)
+	r := &reaper{q: q, every: reapEvery}
+	r.reap(ctx)
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		reapLoop(ctx, q, reapEvery)
-	}()
 	for i := 1; i <= n; i++ {
 		lockedBy := fmt.Sprintf("%s-%d", w.ID, i)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for ctx.Err() == nil {
-				handled, err := RunOnce(ctx, q, w.Handlers, lockedBy)
-				if err != nil && ctx.Err() == nil {
-					log.Printf("jobs: %s: %v", lockedBy, err)
-				}
-				if handled && err == nil {
-					continue
-				}
-				select {
-				case <-ctx.Done():
-				case <-time.After(poll):
-				}
-			}
+			w.loop(ctx, q, r, lockedBy, poll, linger)
 		}()
 	}
 	wg.Wait()
 	return nil
 }
 
-// reapLoop unlocks stale jobs once, then every interval, until ctx ends.
-func reapLoop(ctx context.Context, q *sqlc.Queries, every time.Duration) {
-	t := time.NewTicker(every)
-	defer t.Stop()
-	for {
-		if _, err := ReapStale(ctx, q, staleAfter); err != nil && ctx.Err() == nil {
-			log.Printf("jobs: reap: %v", err)
+func (w *Worker) loop(ctx context.Context, q *sqlc.Queries, r *reaper, lockedBy string, poll, linger time.Duration) {
+	active := time.Now()
+	errs := 0
+	backoff := func() time.Duration {
+		errs++
+		return min(poll<<min(errs-1, 10), maxErrWait)
+	}
+	for ctx.Err() == nil {
+		// Take the bell before looking at the queue, so an Enqueue that
+		// lands between the look and the sleep still wakes this goroutine.
+		rung := wake.wait()
+		handled, err := RunOnce(ctx, q, w.Handlers, lockedBy)
+		if handled && err == nil {
+			active, errs = time.Now(), 0
+			r.due(ctx)
+			continue
 		}
+		var d time.Duration
+		switch {
+		case err != nil:
+			if ctx.Err() != nil {
+				return
+			}
+			log.Printf("jobs: %s: %v", lockedBy, err)
+			d = backoff()
+		case time.Since(active) < linger:
+			d = poll
+		default:
+			r.due(ctx)
+			if d, err = idleFor(ctx, q, poll); err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				log.Printf("jobs: %s: next run: %v", lockedBy, err)
+				d = backoff()
+			} else {
+				errs = 0
+			}
+		}
+		t := time.NewTimer(d)
 		select {
 		case <-ctx.Done():
-			return
+		case <-rung:
+			active = time.Now()
 		case <-t.C:
 		}
+		t.Stop()
 	}
+}
+
+// idleFor is how long to sleep before the queue next needs the worker:
+// until the earliest run_at or stale lock, at least poll, at most maxIdle.
+func idleFor(ctx context.Context, q *sqlc.Queries, poll time.Duration) (time.Duration, error) {
+	next, err := q.NextJobIn(ctx, interval(staleAfter))
+	if err != nil {
+		return 0, err
+	}
+	if !next.Pending {
+		return maxIdle, nil
+	}
+	d := time.Duration(next.Seconds * float64(time.Second))
+	return min(max(d, poll), maxIdle), nil
+}
+
+// reaper rate-limits stale-lock reaps across a worker's goroutines.
+type reaper struct {
+	q     *sqlc.Queries
+	every time.Duration
+	mu    sync.Mutex
+	last  time.Time
+}
+
+// due reaps when at least every has passed since the last reap.
+func (r *reaper) due(ctx context.Context) {
+	r.mu.Lock()
+	if time.Since(r.last) < r.every {
+		r.mu.Unlock()
+		return
+	}
+	r.mu.Unlock()
+	r.reap(ctx)
+}
+
+func (r *reaper) reap(ctx context.Context) {
+	r.mu.Lock()
+	r.last = time.Now()
+	r.mu.Unlock()
+	if _, err := ReapStale(ctx, r.q, staleAfter); err != nil && ctx.Err() == nil {
+		log.Printf("jobs: reap: %v", err)
+	}
+}
+
+// wake rouses every idle worker goroutine in this process.
+var wake bell
+
+// bell is a broadcast signal: ring closes the channel every waiter holds.
+type bell struct {
+	mu sync.Mutex
+	ch chan struct{}
+}
+
+func (b *bell) wait() <-chan struct{} {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.ch == nil {
+		b.ch = make(chan struct{})
+	}
+	return b.ch
+}
+
+func (b *bell) ring() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.ch != nil {
+		close(b.ch)
+		b.ch = nil
+	}
+}
+
+func interval(d time.Duration) pgtype.Interval {
+	return pgtype.Interval{Microseconds: d.Microseconds(), Valid: true}
 }
 
 // RunOnce claims and runs at most one job with the given handlers.
@@ -156,7 +267,7 @@ func truncateErr(msg string) string {
 
 // ReapStale unlocks jobs held longer than olderThan, e.g. by a crashed worker.
 func ReapStale(ctx context.Context, q *sqlc.Queries, olderThan time.Duration) (int64, error) {
-	return q.ReapStaleLocks(ctx, pgtype.Interval{Microseconds: olderThan.Microseconds(), Valid: true})
+	return q.ReapStaleLocks(ctx, interval(olderThan))
 }
 
 func dispatch(ctx context.Context, handlers map[Kind]Handler, j Job) (err error) {
