@@ -36,6 +36,9 @@ type Deps struct {
 	// Ready, when set, is probed by /healthz (the database ping); an error
 	// answers 503 so Fly stops routing to a machine that cannot reach it.
 	Ready func(context.Context) error
+	// DemoVideo, when set, is where /demo.mp4 redirects: the home page's
+	// launch video, served from R2 rather than embedded in the binary.
+	DemoVideo string
 	// BaseURL, when set, is the one public origin: a request on any other
 	// host is redirected there, so a sign-in started on an old address does
 	// not come back to another one without its cookie.
@@ -65,6 +68,11 @@ func New(deps Deps) http.Handler {
 		}
 		_, _ = w.Write([]byte("ok"))
 	})
+	if deps.DemoVideo != "" {
+		r.Get("/demo.mp4", func(w http.ResponseWriter, req *http.Request) {
+			http.Redirect(w, req, deps.DemoVideo, http.StatusFound)
+		})
+	}
 	if oa := deps.BufferOAuth; oa != nil {
 		r.Get("/auth/buffer/start", oa.Start)
 		r.Get("/auth/buffer/callback", oa.Callback)

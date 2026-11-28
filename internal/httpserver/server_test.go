@@ -197,3 +197,18 @@ func TestOtherHostsRedirectToBaseURL(t *testing.T) {
 		t.Fatalf("webhook on old host: %d", rr.Code)
 	}
 }
+
+// The home page's video points at /demo.mp4, which hands off to R2.
+func TestDemoVideoRedirectsToR2(t *testing.T) {
+	const url = "https://cards.example.com/site/launch-crew-demo.mp4"
+	rr := httptest.NewRecorder()
+	httpserver.New(httpserver.Deps{DemoVideo: url}).ServeHTTP(rr, httptest.NewRequest("GET", "/demo.mp4", nil))
+	if rr.Code != http.StatusFound || rr.Header().Get("Location") != url {
+		t.Fatalf("got %d %q", rr.Code, rr.Header().Get("Location"))
+	}
+	rr = httptest.NewRecorder()
+	httpserver.New(httpserver.Deps{}).ServeHTTP(rr, httptest.NewRequest("GET", "/demo.mp4", nil))
+	if rr.Code == http.StatusFound {
+		t.Fatal("redirected with no DemoVideo configured")
+	}
+}

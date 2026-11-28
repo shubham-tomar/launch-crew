@@ -69,3 +69,14 @@ test('the logo goes to the homepage from the captain pages too', () => {
   const nav = screen.getByRole('banner')
   expect(within(nav).getAllByRole('link')[0]).toHaveAttribute('href', '/')
 })
+
+test('home plays the demo video from the redirect, without preloading it', () => {
+  renderHome()
+  expect(screen.getByRole('heading', { level: 2, name: 'See a launch in two minutes' })).toBeInTheDocument()
+  const video = document.querySelector('#demo video')
+  expect(video).not.toBeNull()
+  expect(video).toHaveAttribute('src', '/demo.mp4')
+  expect(video).toHaveAttribute('poster', '/demo-poster.jpg')
+  expect(video).toHaveAttribute('preload', 'none')
+  expect(video).toHaveAttribute('controls')
+})

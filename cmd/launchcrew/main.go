@@ -103,10 +103,11 @@ func main() {
 		Mail:          mailer,
 	}
 	deps := httpserver.Deps{
-		Ready:    pool.Ping,
-		Crew:     api.NewCrew(crewDeps, sessions),
-		Captain:  api.NewCaptain(launchDeps, sessions),
-		Settings: api.NewSettings(crewDeps, sessions, cfg.SupportEmail, api.WithMail(mailer)),
+		Ready:     pool.Ping,
+		DemoVideo: strings.TrimRight(cfg.R2PublicBase, "/") + "/site/launch-crew-demo.mp4",
+		Crew:      api.NewCrew(crewDeps, sessions),
+		Captain:   api.NewCaptain(launchDeps, sessions),
+		Settings:  api.NewSettings(crewDeps, sessions, cfg.SupportEmail, api.WithMail(mailer)),
 		BufferOAuth: &auth.BufferOAuth{
 			ClientID:     cfg.BufferClientID,
 			ClientSecret: cfg.BufferClientSecret,

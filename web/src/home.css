@@ -384,6 +384,20 @@
   max-inline-size: 40em;
 }
 
+/* Demo video: a dark frame on the pass, 16:9 at any width. */
+.home-demo {
+  margin-block-start: var(--space-lg);
+}
+
+.home-video {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--rounded-md);
+  background-color: var(--color-card-ink);
+}
+
 .home-roster {
   display: grid;
   gap: var(--space-md);

@@ -338,6 +338,17 @@ export default function Home() {
           <Perf />
         </header>
 
+        <Section id="demo">
+          <h2 className="home-h2">See a launch in two minutes</h2>
+          <figure className="home-fig home-demo">
+            {/* /demo.mp4 redirects to the file in R2, so the bucket URL lives in server config. */}
+            <video className="home-video" src="/demo.mp4" poster="/demo-poster.jpg" controls preload="none" playsInline width={1920} height={1080}>
+              <a href="/demo.mp4">Watch the demo video</a>
+            </video>
+            <figcaption>A repo, a release, and the launch that comes out of it.</figcaption>
+          </figure>
+        </Section>
+
         <Section id="ways">
           <h2 className="home-h2">Three ways to start a launch</h2>
           <ol className="home-ways">
